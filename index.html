@@ -1513,6 +1513,20 @@ html:has(.dt[open]) body { overflow: hidden; }
 .rate__msg { min-height: 16px; margin: 6px 0 0; text-align: center; font-size: 12px; line-height: 16px; color: var(--panel-text-2); }
 .rate__msg.is-warn { color: var(--text-1); }
 .rate__msg.is-draft { color: var(--panel-text-2); }
+/* sign in to sync: the rating sheet's box, with two fields */
+.signin { --dt-bg: var(--panel-bg); --dt-chip: var(--chip-bg); top: 64px; bottom: auto; left: calc((100vw - 300px) / 2 - 180px); width: 360px; }
+.signin .dt__glass { height: auto; grid-template-rows: auto auto auto; }
+.signin .dt__scroll { padding: 0 24px 6px; -webkit-mask-image: none; mask-image: none; }
+.signin__why { margin: 6px 0 14px; text-align: center; font-size: 12px; line-height: 16px; color: var(--panel-text-2); }
+.signin__field { display: grid; gap: 4px; margin: 0 0 10px; font-size: 12px; font-weight: 600; color: var(--panel-text-2); }
+.signin__field input { height: 36px; padding: 0 12px; border-radius: 10px; font-size: 15px; font-weight: 400; color: var(--text-1); background: var(--field-bg); box-shadow: inset 0 0 0 .5px var(--sep); }
+.signin__field input:focus { box-shadow: inset 0 0 0 .5px var(--sep), var(--dt-glow); }
+.signin .dt__foot { margin: 0 24px; padding: 12px 0 20px; justify-content: flex-end; }
+.signin .dt__done:disabled { opacity: .45; }
+@media (max-width: 640px), (pointer: coarse) {
+  .signin { top: 16px; left: 16px; right: 16px; width: auto; max-width: 420px; margin: 0 auto; }
+  .signin__field input { height: 44px; font-size: 16px; }
+}
 .dt__delete:disabled { opacity: .45; }
 @media (prefers-color-scheme: dark) { .rate .dt__delete { color: color-mix(in srgb, var(--red) 40%, #fff); } }   /* 4.5:1+ on the opaque panel over any backdrop */
 @media (max-width: 1023px), (max-height: 619px) {
@@ -1849,6 +1863,23 @@ html:has(.dt[open]) body { overflow: hidden; }
   </div>
 </dialog>
 
+<dialog class="dt signin" aria-labelledby="signin-q">
+  <form class="dt__glass" method="dialog" tabindex="-1">
+    <div class="rate__top">
+      <button class="rate__close" type="button" data-action="close">Close</button>
+      <span></span><span></span>
+    </div>
+    <div class="dt__scroll">
+      <h2 class="rate__q" id="signin-q">Sign in to sync</h2>
+      <p class="signin__why">Your To Do app account. One set of ratings on the TV, the Mac and the iPhone.</p>
+      <label class="signin__field">Email<input name="email" type="email" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>
+      <label class="signin__field">Password<input name="password" type="password" autocomplete="current-password" minlength="6" required></label>
+      <p class="rate__msg" id="signin-msg" role="status" aria-live="polite"></p>
+    </div>
+    <div class="dt__foot"><button class="dt__done" type="submit">Sign In</button></div>
+  </form>
+</dialog>
+
 <div class="banner" role="status" aria-live="polite" aria-atomic="true">
   <span class="app-icon app-icon--shows" aria-hidden="true"><svg viewBox="0 0 40 40"><rect class="g-main" x="4.5" y="10.5" width="31" height="21" rx="5"></rect><path class="g-cut" d="M17.4 15.8v10.4l8.4-5.2z"></path></svg></span>
   <div class="banner__text"><div class="banner__title"></div><div class="banner__body"></div></div>
@@ -1971,7 +2002,8 @@ const app = (() => {
   const epName = x => x.title || `Episode ${x.e}`;
 
   /* ---------- library (sidebar): every show you rated anything in, plus the sample shows ---------- */
-  function libIds() { return [...snap.by.keys()]; }   // only shows you've rated something in; the sample shows stay searchable
+  // shows you've rated something in, and the sample shows you're on now (status 'watching': there before their first rating); the rest stay searchable
+  function libIds() { return [...new Set([...snap.by.keys(), ...SAMPLE.filter(s => s.status === 'watching').map(s => s.tmdb)])]; }
   function libInfo(id) {
     const m = meta.get(id), sm = sampleOf(id), b = snap.by.get(id);
     const total = m ? m.total : sm ? sampleTotal(sm) : null;
@@ -2865,7 +2897,7 @@ const glass = (() => {
 <script src="top.js"></script>
 <script src="sync.js"></script>
 <script>
-// The Free My TV pill: where sync is; a tap syncs now, or (signed out on the Mac or iPhone) opens the To Do app to sign in
+// The Free My TV pill: where sync is; a tap syncs now, or (signed out on the Mac or iPhone) asks for the To Do app's sign-in
 (function () {
   const btn = document.querySelector('[data-sync]'), sub = document.querySelector('[data-sync-sub]');
   if (!btn || !window.Sync) return;
@@ -2885,8 +2917,33 @@ const glass = (() => {
   show(Sync.status());
   setInterval(() => show(Sync.status()), 30000);
   btn.addEventListener('click', () => {
-    if (Sync.status().state === 'off' && !document.documentElement.classList.contains('is-tv')) window.open(Sync.signInUrl, '_blank');
+    if (Sync.status().state === 'off' && !document.documentElement.classList.contains('is-tv')) openSignIn();
     else Sync.now();
+  });
+
+  const dlg = document.querySelector('.signin'), form = dlg.querySelector('form'), msg = dlg.querySelector('#signin-msg'), go = dlg.querySelector('.dt__done');
+  function openSignIn() {
+    if (dlg.open) return;
+    msg.textContent = ''; go.disabled = false; form.password.value = '';
+    dlg.showModal();
+    form.email.focus();
+    requestAnimationFrame(() => requestAnimationFrame(() => dlg.classList.add('is-in')));
+  }
+  function closeSignIn() {
+    if (!dlg.open) return;
+    dlg.classList.remove('is-in');
+    setTimeout(() => { dlg.close(); form.password.value = ''; btn.focus({ preventScroll: true }); }, 230);
+  }
+  dlg.addEventListener('cancel', e => { e.preventDefault(); closeSignIn(); });
+  dlg.addEventListener('click', e => { if (e.target === dlg || e.target.closest('[data-action="close"]')) closeSignIn(); });
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    go.disabled = true; msg.textContent = 'Signing in…';
+    try { await Sync.signIn(form.email.value.trim(), form.password.value); closeSignIn(); }
+    catch (err) {
+      msg.textContent = err.status === 400 ? 'That email and password didn’t match.' : navigator.onLine === false || !err.status ? 'Couldn’t reach the server. Try again.' : 'Couldn’t sign in: ' + err.message;
+      go.disabled = false;
+    }
   });
 })();
 </script>

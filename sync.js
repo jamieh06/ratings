@@ -4,8 +4,9 @@
    Who it is, one of two ways:
    - On the TV (inside Free My TV) the TV sends its key with postMessage ({type: 'fmtv-ratings', supabaseUrl,
      supabaseKey, tvKey, tmdbKey}); the key stays in memory.
-   - On the Mac and iPhone it uses the To Do app's sign-in: same site (jamieh06.github.io), same saved session
-     ('todo.session'), as the To Do app's tv.html does. Sign in there once (Edit Lists → Sync).
+   - On the Mac and iPhone it uses the To Do app's account, saved as the To Do app saves it ('todo.session'). In a
+     browser tab that session is the To Do app's own (same site, jamieh06.github.io). Added to the Dock or the Home
+     Screen, each app keeps its own storage and never sees the other's, so this app signs in itself: Sync.signIn.
 
    How: a three-way merge per rating, against what both sides agreed on at the last sync ('tvr.sync.base'):
    changed here only → sent up; changed there only → taken; changed on both, or never synced → the newer rated_at wins.
@@ -29,7 +30,7 @@
   function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
   function lsDel(k) { try { localStorage.removeItem(k); } catch (e) {} }
   function setState(s) { state = s; listeners.forEach(fn => { try { fn(status()); } catch (e) {} }); }
-  function status() { return { state, lastOk, tv: !!tv }; }
+  function status() { const s = tv ? null : session(); return { state, lastOk, tv: !!tv, email: (s && s.email) || '' }; }
 
   /* ---------- who ---------- */
   class SignedOut extends Error {}
@@ -47,13 +48,28 @@
         if (r.status === 400 || r.status === 401) { lsDel(SESSION_KEY); throw new SignedOut(); }
         throw new Error('net');
       }
-      const next = { access_token: d.access_token, refresh_token: d.refresh_token, expires_at: Date.now() + d.expires_in * 1000,
-                     email: d.user.email, id: d.user.id };
-      lsSet(SESSION_KEY, JSON.stringify(next));   // shared with the To Do app, as tv.html does
-      return next.access_token;
+      keep(d);
+      return d.access_token;
     })().finally(() => { refreshing = null; });
     return refreshing;
   }
+  function keep(d) {
+    lsSet(SESSION_KEY, JSON.stringify({ access_token: d.access_token, refresh_token: d.refresh_token,
+      expires_at: Date.now() + d.expires_in * 1000, email: d.user.email, id: d.user.id }));   // shared with the To Do app, as tv.html does
+  }
+  /** The To Do app's email and password; throws an Error with .status (400: they didn't match). */
+  async function signIn(email, password) {
+    const r = await fetch(SUPABASE_URL + '/auth/v1/token?grant_type=password', { method: 'POST',
+      headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !d || !d.access_token) {
+      const e = new Error((d && (d.msg || d.message || d.error_description)) || 'HTTP ' + r.status); e.status = r.status; throw e;
+    }
+    keep(d);
+    return run();
+  }
+  function signOut() { lsDel(SESSION_KEY); setState('off'); }   // the ratings stay in this browser
+
   // whose ratings these are, so a different sign-in never merges against the wrong base
   function who() { if (tv) return 'tv'; const s = session(); return s && s.id ? s.id : null; }
 
@@ -172,7 +188,7 @@
     status,
     now: () => run(),
     on(fn) { listeners.push(fn); },
-    signInUrl: '../todo/',
+    signIn, signOut,
     fromFreeMyTv,
   };
   soon(300);
