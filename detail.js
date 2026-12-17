@@ -284,7 +284,7 @@
     const d = doc(), out = [], shared = new Set(CHAR_CATS.map(x => x.key));
     const add = (ch, v, what) => { if (ch && v != null) out.push({ name: ch.name, v, what }); };
     const picked = k => d.chars.find(x => x.id === d.picks[k]);
-    if (ROLE_KEYS.includes(cat.key)) { const ch = picked(cat.key); add(ch, ch ? charFormula(ch).v : null, 'formula score'); }
+    if (ROLE_KEYS.includes(cat.key)) { const ch = picked(cat.key); add(ch, ch ? charFormula(ch).v : null, 'formula score'); if (out[0]) out[0].two = true; }
     else if (cat.key === 'main_performance') { const ch = picked(cat.key); add(ch, ch ? ch.scores.performance : null, 'Performance'); }
     else if (cat.key === 'overall_performance') d.chars.forEach(ch => add(ch, ch.scores.performance, 'Performance'));
     else if (shared.has(cat.key)) d.chars.forEach(ch => add(ch, ch.scores[cat.key], ch.notes[cat.key] || cat.label));
@@ -294,8 +294,8 @@
     if (sel === 'none') return '';
     own = own || [];
     const ownMore = own.length > 3 ? own.length - 2 : 0, ownShown = ownMore ? own.slice(0, 2) : own;
-    const ownHtml = ownShown.map(r => { const full = `${r.name}, this show: ${fmt(r.v)} · ${r.what}`;
-      return `<span class="dx-ref dx-ref--own" title="${esc(full)}" aria-label="${esc(full)}"><span class="dx-ref__n" aria-hidden="true">${esc(short(r.name))}</span><span class="score" style="${bs(r.v)}" aria-hidden="true">${fmt(r.v)}</span></span>`; }).join('')
+    const ownHtml = ownShown.map(r => { const n = r.two ? fmt2(r.v) : fmt(r.v), full = `${r.name}, this show: ${n} · ${r.what}`;
+      return `<span class="dx-ref dx-ref--own" title="${esc(full)}" aria-label="${esc(full)}"><span class="dx-ref__n" aria-hidden="true">${esc(short(r.name))}</span><span class="score" style="${bs(r.v)}" aria-hidden="true">${n}</span></span>`; }).join('')
       + (ownMore ? `<span class="dx-ref dx-ref--own dx-ref--more" title="${esc(own.slice(2).map(r => r.name + ' ' + fmt(r.v)).join(', '))}">+${ownMore}</span>` : '');
     if (!refs.length) return ownHtml;
     return ownHtml + otherChips(cat, refs, sel, own.length ? 3 : 5);
@@ -353,7 +353,7 @@
   }
 
   /* ----- the formula: one score for a show, one for a character -----
-     A weighted average of whatever is rated: every variable has points, a full set adds up to 100, an unrated one is
+     A weighted mean of whatever is rated (a power mean that favours peaks, see PEAK below): every variable has points, a full set adds up to 100, an unrated one is
      skipped and the rest rescaled. No score until half the points (50) are rated.
      The points come from Jamie's own order of the variables (17 Dec 2026), most important first: the first is worth
      ten times the last and the points fall by the same amount each place. To change the formula, reorder these lists.
@@ -379,10 +379,15 @@
   const CAT_SHARE = 1;
   const EP_POINTS = Math.round(EP_KEYS.reduce((a, k) => a + EP_W[k], 0));
   const NEED = 50;
+  /* Peaks count for much more than lows (Jamie, 17 Dec 2026: "pushed really hard"): a weighted power mean, not a plain
+     average. 1 would be the plain average; the higher it is, the more a 10 outweighs an 8.5. Formula scores keep two
+     decimals (as tenths with one decimal, e.g. 97.9 = 9.79) because whole shows land within a few hundredths. */
+  const PEAK = 40;
+  const fmt2 = v => (v == null ? '?' : (v / 10).toFixed(2));
   function weigh(items) {   // [[tenths | null, points]] -> { v: tenths | null, cover: points rated, of 100 }
     let sum = 0, cover = 0;
-    for (const [v, w] of items) if (v != null) { sum += v * w; cover += w; }
-    return { v: cover >= NEED ? Math.round(sum / cover) : null, cover: Math.round(cover * 10) / 10 };
+    for (const [v, w] of items) if (v != null) { sum += w * Math.pow(v / 100, PEAK); cover += w; }
+    return { v: cover >= NEED ? Math.round(Math.pow(sum / cover, 1 / PEAK) * 1000) / 10 : null, cover: Math.round(cover * 10) / 10 };
   }
   function showFormula(id) {
     const d = get(id), a = autoVals(id);
@@ -393,13 +398,13 @@
   const pts = n => String(Math.round(n * 10) / 10);
   function formulaHtml() {
     const f = showFormula(ui.id), b = f.v == null ? null : App.band(f.v);
-    return `<span class="score score--own dx-formula__num" style="${bs(f.v)}">${fmt(f.v)}</span><span class="dx-formula__txt">`
+    return `<span class="score score--own dx-formula__num" style="${bs(f.v)}">${fmt2(f.v)}</span><span class="dx-formula__txt">`
       + `<span class="dx-formula__lab">Formula score${b ? ' · ' + b.name : ''}</span>`
       + `<span class="dx-formula__what">${f.v == null ? `Needs ${NEED} of 100 points rated; ${pts(f.cover)} so far` : `From ${pts(f.cover)} of 100 points`} · ${f.cats} of ${SHOW_CATS.length} categories, ${f.eps} of 4 episode numbers</span></span>`;
   }
   function whoScoreHtml(ch) {
     const f = charFormula(ch);
-    return `<span class="score score--own dx-formula__num" style="${bs(f.v)}">${fmt(f.v)}</span><span class="dx-formula__what">${f.v == null ? `Needs ${NEED} of 100 points; ${pts(f.cover)} so far` : `Formula · ${pts(f.cover)} of 100 points`}</span>`;
+    return `<span class="score score--own dx-formula__num" style="${bs(f.v)}">${fmt2(f.v)}</span><span class="dx-formula__what">${f.v == null ? `Needs ${NEED} of 100 points; ${pts(f.cover)} so far` : `Formula · ${pts(f.cover)} of 100 points`}</span>`;
   }
   function refreshFormula() {
     const el = $('.dx-formula', body); if (el) el.innerHTML = formulaHtml();
@@ -416,7 +421,7 @@
     const sugg = ui.cast.filter(x => !have.has(x.name.toLowerCase())).slice(0, 16);
     const chips = d.chars.map(ch => {
       const r = rated(ch.scores, CHAR_CATS), a = charFormula(ch).v;
-      return `<button class="dx-chip" type="button" role="tab" aria-selected="${ch.id === ui.char}" data-char="${ch.id}">${avatar(ch)}<span class="dx-chip__t"><span class="dx-chip__n">${esc(ch.name)}</span><span class="dx-chip__m">${r.length} of ${CHAR_CATS.length}</span></span><span class="score" style="${bs(a)}">${fmt(a)}</span></button>`;
+      return `<button class="dx-chip" type="button" role="tab" aria-selected="${ch.id === ui.char}" data-char="${ch.id}">${avatar(ch)}<span class="dx-chip__t"><span class="dx-chip__n">${esc(ch.name)}</span><span class="dx-chip__m">${r.length} of ${CHAR_CATS.length}</span></span><span class="score" style="${bs(a)}">${fmt2(a)}</span></button>`;
     }).join('');
     let html = `<section class="dx-people"><div class="dx-chips" role="tablist" aria-label="Characters">${chips}</div>`
       + `<form class="dx-add"><input class="dx-field" name="name" type="text" maxlength="120" autocomplete="off" list="dx-cast" placeholder="Add a character, like Walter White" aria-label="Character's name"><button class="pillbtn" type="submit">Add</button>`
@@ -442,7 +447,7 @@
   function summary() {
     const d = doc();
     titleEl.textContent = showName();
-    if (ui.tab === 'show') { const r = rated(d.scores, SHOW_CATS); const f = showFormula(ui.id); subEl.textContent = `${r.length} of ${SHOW_CATS.length} rated${f.v != null ? ' · formula ' + fmt(f.v) : ''}`; }
+    if (ui.tab === 'show') { const r = rated(d.scores, SHOW_CATS); const f = showFormula(ui.id); subEl.textContent = `${r.length} of ${SHOW_CATS.length} rated${f.v != null ? ' · formula ' + fmt2(f.v) : ''}`; }
     else if (ui.tab === 'chars') subEl.textContent = `${d.chars.length} character${d.chars.length === 1 ? '' : 's'}`;
     else { const n = Object.keys(d.pairs).length; subEl.textContent = `${n} pair${n === 1 ? '' : 's'}`; }
   }
@@ -470,7 +475,7 @@
     if (!chip) return;
     const r = rated(ch.scores, CHAR_CATS), a = charFormula(ch).v, sc = $('.score', chip);
     $('.dx-chip__m', chip).textContent = `${r.length} of ${CHAR_CATS.length}`;
-    sc.textContent = fmt(a); sc.setAttribute('style', bs(a));
+    sc.textContent = fmt2(a); sc.setAttribute('style', bs(a));
   }
 
   /* ----- writes ----- */

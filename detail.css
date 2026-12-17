@@ -230,3 +230,8 @@
 
 /* references from this show's own characters: outlined in the accent colour to tell them from other shows */
 .dx-ref--own { box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* two-decimal formula scores need a little more room */
+.dx-formula__num { min-width: 78px; }
+.dx-who__score .dx-formula__num { min-width: 62px; }
+.dx-chip .score, .rate-btn__f, .dx-ref--own .score { min-width: 38px; }
