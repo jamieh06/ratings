@@ -181,7 +181,8 @@
   /* ---------- the panel ---------- */
   const desk = matchMedia('(min-width: 1024px) and (min-height: 620px)');
   const still = matchMedia('(prefers-reduced-motion: reduce)');
-  const ui = { open: false, id: null, tab: 'show', char: null, cast: [], castFor: null };
+  const ui = { open: false, id: null, tab: 'show', char: null, cast: [], castFor: null, ref: { show: 'all', char: 'all' } };
+  try { const o = JSON.parse(localStorage.getItem('tvr.detail.ref')); if (o && typeof o.show === 'string' && typeof o.char === 'string') ui.ref = { show: o.show, char: o.char }; } catch (e) {}
   let root, body, subEl, titleEl;
   const showData = () => (App.showData ? App.showData(ui.id) : null);
   const showName = () => (showData() && showData().name) || get(ui.id).name || `Show ${ui.id}`;
@@ -210,7 +211,7 @@
   }
 
   /* ----- one score row: the name (and what it refers to), 0 to 10, and a box for a decimal ----- */
-  function row(scope, key, label, v, extraHtml) {
+  function row(scope, key, label, v, extraHtml, refs) {
     const whole = v != null && v % 10 === 0, near = v == null ? -1 : Math.min(10, Math.floor(v / 10));
     let picks = '';
     for (let i = 0; i <= 10; i++) {
@@ -220,6 +221,7 @@
     return `<div class="dx-row" data-scope="${scope}" data-key="${esc(key)}">`
       + `<div class="dx-lab"><span class="dx-name">${label}</span>${extraHtml || ''}</div>`
       + `<div class="dx-picks" role="radiogroup" aria-label="${esc(label.replace(/<[^>]+>/g, ''))}: quick pick 0 to 10">${picks}</div>`
+      + `<div class="dx-refs">${refs || ''}</div>`
       + `<input class="dx-num${v == null ? '' : ' has-v'}" type="text" inputmode="decimal" autocomplete="off" placeholder="?" value="${v == null ? '' : fmt(v)}" style="${bs(v)}" aria-label="${esc(label.replace(/<[^>]+>/g, ''))} score, 0 to 10, like 8.7">`
       + `</div>`;
   }
@@ -253,8 +255,50 @@
     if (cat.extra === 'episode') return epSelect(ch);
     return '';
   }
-  const groupsHtml = (groups, scope, holder, ch) => groups.map(([title, cats]) =>
-    `<section class="dx-group"><h3 class="dx-gh">${title}</h3>${cats.map(cat => row(scope, cat.key, esc(cat.label), holder.scores[cat.key] ?? null, extra(cat, holder, ch))).join('')}</section>`).join('');
+  const groupsHtml = (groups, scope, holder, ch) => {
+    const refs = scope === 'show' ? showRefs() : charRefs(), sel = ui.ref[scope];
+    return groups.map(([title, cats]) =>
+      `<section class="dx-group"><h3 class="dx-gh">${title}</h3>${cats.map(cat => row(scope, cat.key, esc(cat.label), holder.scores[cat.key] ?? null, extra(cat, holder, ch), refChips(cat, refs, sel))).join('')}</section>`).join('');
+  };
+
+  /* ----- a point of reference: what you gave the same category elsewhere (other shows; other characters) ----- */
+  const short = name => name.replace(/^The /, '').split(/\s+/).map(w => w[0] || '').join('').slice(0, 3).toUpperCase();
+  function showRefs() {
+    return Object.keys(db).filter(id => +id !== ui.id && Object.keys(db[id].scores).length).map(id => {
+      const d = db[id], who = k => (d.chars.find(x => x.id === d.picks[k]) || {}).name || '';
+      return { key: 's' + id, name: d.name || `Show ${id}`, sub: '', scores: d.scores, at: d.at, says: k => d.notes[k] || who(k) };
+    }).sort((a, b) => (a.at < b.at ? 1 : -1));
+  }
+  function charRefs() {
+    const out = [];
+    for (const id of Object.keys(db)) for (const ch of db[id].chars) {
+      if ((+id === ui.id && ch.id === ui.char) || !Object.keys(ch.scores).length) continue;
+      out.push({ key: 'c' + id + '-' + ch.id, name: ch.name, sub: db[id].name || '', scores: ch.scores, at: db[id].at, here: +id === ui.id,
+        says: k => ch.notes[k] || (k === 'best_episode' && ch.ep ? `S${ch.ep.s}E${ch.ep.e}` : '') });
+    }
+    return out.sort((a, b) => (b.here - a.here) || (a.at < b.at ? 1 : -1));
+  }
+  function refChips(cat, refs, sel) {
+    if (sel === 'none' || !refs.length) return '';
+    const one = sel !== 'all' && refs.some(r => r.key === sel);
+    let list = (one ? refs.filter(r => r.key === sel) : refs).filter(r => r.scores[cat.key] != null);
+    if (!one) list = list.slice().sort((a, b) => b.scores[cat.key] - a.scores[cat.key]);
+    const more = list.length > 5 ? list.length - 4 : 0;
+    if (more) list = list.slice(0, 4);
+    return list.map(r => {
+      const v = r.scores[cat.key], said = r.says(cat.key), full = `${r.name}${r.sub ? ' (' + r.sub + ')' : ''}: ${fmt(v)}${said ? ' · ' + said : ''}`;
+      return `<span class="dx-ref" title="${esc(full)}" aria-label="${esc(full)}"><span class="dx-ref__n" aria-hidden="true">${esc(short(r.name))}</span><span class="score" style="${bs(v)}" aria-hidden="true">${fmt(v)}</span></span>`;
+    }).join('') + (more ? `<span class="dx-ref dx-ref--more" title="${more} more">+${more}</span>` : '');
+  }
+  function refPicker(scope) {
+    const refs = scope === 'show' ? showRefs() : charRefs();
+    if (!refs.length) return '';
+    const sel = ui.ref[scope], cur = sel === 'none' || refs.some(r => r.key === sel) ? sel : 'all';
+    return `<label class="dx-cmp"><span class="dx-cmp__lab">Compare with</span><select class="dx-sel" data-ref="${scope}">`
+      + `<option value="all"${cur === 'all' ? ' selected' : ''}>${scope === 'show' ? 'All your rated shows' : 'All your rated characters'}</option>`
+      + refs.map(r => `<option value="${r.key}"${cur === r.key ? ' selected' : ''}>${esc(r.name)}${r.sub ? ' · ' + esc(r.sub) : ''}</option>`).join('')
+      + `<option value="none"${cur === 'none' ? ' selected' : ''}>Nothing</option></select></label>`;
+  }
 
   /* ----- what your episode and season scores already say (not categories; kept for the formula) ----- */
   function autoHtml() {
@@ -283,7 +327,7 @@
   }
 
   /* ----- the three tabs ----- */
-  function showTab() { return `<section class="dx-auto">${autoHtml()}</section>` + groupsHtml(SHOW_GROUPS, 'show', doc()); }
+  function showTab() { return `<section class="dx-auto">${autoHtml()}</section>` + refPicker('show') + groupsHtml(SHOW_GROUPS, 'show', doc()); }
   function charsTab() {
     const d = doc();
     if (ui.char && !charOf(ui.char)) ui.char = null;
@@ -302,7 +346,7 @@
     const ch = ui.char && charOf(ui.char);
     if (!ch) return html + `<p class="dx-empty">Add the characters you want to rate. They are also who you pick from for Protagonist, Deuteragonist, Tritagonist, Antagonist and Main performance.</p>`;
     html += `<section class="dx-who" data-who="${ch.id}"><div class="dx-who__head">${avatar(ch)}<div class="dx-who__t"><h3 class="dx-who__n">${esc(ch.name)}</h3><p class="dx-who__a">${ch.actor ? 'Played by ' + esc(ch.actor) : ''}</p></div>`
-      + `<button class="dx-remove" type="button" data-dx="remove-char">Remove</button></div>${groupsHtml(CHAR_GROUPS, 'char', ch, ch)}</section>`;
+      + `<button class="dx-remove" type="button" data-dx="remove-char">Remove</button></div>${refPicker('char')}${groupsHtml(CHAR_GROUPS, 'char', ch, ch)}</section>`;
     return html;
   }
   function pairsTab() {
@@ -429,6 +473,12 @@
       const v = parse(s);
       if (v == null) { t.classList.add('is-bad'); t.value = ''; t.placeholder = '0–10'; setTimeout(() => { t.classList.remove('is-bad'); t.placeholder = '?'; refreshRow(el, scoreAt(el.dataset.scope, el.dataset.key)); }, 900); return; }
       return setScore(el, v);
+    }
+    if (t.matches('[data-ref]')) {
+      ui.ref[t.dataset.ref] = t.value;
+      try { localStorage.setItem('tvr.detail.ref', JSON.stringify(ui.ref)); } catch (x) {}
+      draw(true); body.querySelector(`[data-ref="${t.dataset.ref}"]`)?.focus({ preventScroll: true });
+      return;
     }
     if (t.matches('[data-note]')) {
       const key = t.dataset.note, text = str(t.value, 200), scope = t.closest('.dx-row').dataset.scope, cid = ui.char;
