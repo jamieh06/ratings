@@ -1887,6 +1887,7 @@ html:has(.dt[open]) body { overflow: hidden; }
 </div>
 
 <script src="sample.js"></script>
+<script src="cast.js"></script>
 <script src="store.js"></script>
 <script src="tmdb.js"></script>
 <script>
@@ -2000,6 +2001,8 @@ const app = (() => {
     return { total, rated: rated.length, avg: mean(rated) };
   };
   const epName = x => x.title || `Episode ${x.e}`;
+  // detail.js (in-depth ratings) loads later: how far along this show is, said on its button
+  const depthNote = id => { const d = window.Detail && window.Detail.summary(id); return d && (d.rated || d.chars) ? `<span class="rate-btn__n">${d.rated} of ${d.total}</span>` : ''; };
 
   /* ---------- library (sidebar): every show you rated anything in, plus the sample shows ---------- */
   // shows you've rated something in, and the sample shows you're on now (status 'watching': there before their first rating); the rest stay searchable
@@ -2135,7 +2138,10 @@ const app = (() => {
             </div>
           </div>
         </div>
-        <button class="pillbtn rate-btn" type="button" data-rate="show"><svg class="ic" aria-hidden="true"><use href="#i-pencil"></use></svg>Rate</button>
+        <div class="show__acts">
+          <button class="pillbtn rate-btn" type="button" data-rate="show"><svg class="ic" aria-hidden="true"><use href="#i-pencil"></use></svg>Rate</button>
+          <button class="pillbtn rate-btn rate-btn--depth" type="button" data-detail><svg class="ic" aria-hidden="true"><use href="#i-checklist"></use></svg>Rate in depth${depthNote(sh.id)}</button>
+        </div>
       </div>
       <div class="show__bar">
         <div class="seg" role="radiogroup" aria-label="Whose scores the grid shows">
@@ -2636,22 +2642,29 @@ const app = (() => {
   });
   // Export: a .json file of every rating in the Free My TV row shape plus kind. Import: merges a file like that (or Free My TV's own rows), newer wins, with Undo
   function exportFile() {
-    const text = R.exportJSON(), n = JSON.parse(text).length, d = new Date();
+    const rows = JSON.parse(R.exportJSON()), n = rows.length, d = new Date();
+    const extra = window.Detail ? window.Detail.exportRows() : [];   // in-depth ratings ride along as rows of kind 'detail'
+    const text = JSON.stringify(rows.concat(extra), null, 2);
     const name = `tv-ratings-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    banner('Exported', `${n} ${n === 1 ? 'rating' : 'ratings'} saved as ${name}`, null);
+    banner('Exported', `${n} ${n === 1 ? 'rating' : 'ratings'}${extra.length ? ` and in-depth ratings for ${extra.length} ${extra.length === 1 ? 'show' : 'shows'}` : ''} saved as ${name}`, null);
   }
   $('.cc-data__file').addEventListener('change', async e => {
     const f = e.target.files && e.target.files[0];
     e.target.value = '';
     if (!f) return;
     try {
-      const r = R.importJSON(await f.text(), { mode: 'merge' });
+      const all = JSON.parse(await f.text());
+      if (!Array.isArray(all)) throw new TypeError('not a ratings file');
+      const isDetail = x => x && !Array.isArray(x) && x.kind === 'detail';
+      const deep = window.Detail ? window.Detail.importRows(all.filter(isDetail)) : 0;
+      const r = R.importJSON(all.filter(x => !isDetail(x)), { mode: 'merge' });
       const bits = [`${r.added} added`, `${r.updated} updated`]; if (r.skipped) bits.push(`${r.skipped} skipped`);
-      banner('Imported', r.added || r.updated ? bits.join(' · ') : 'Nothing new in that file', r.undo ? () => { if (R.undo(r.undo)) banner('Import undone', 'Your ratings are back as they were', null); else banner('Can’t undo the import', 'Some of those ratings changed since', null); } : null);
+      if (deep) bits.push(`in-depth ratings for ${deep} ${deep === 1 ? 'show' : 'shows'}`);
+      banner('Imported', r.added || r.updated || deep ? bits.join(' · ') : 'Nothing new in that file', r.undo ? () => { if (R.undo(r.undo)) banner('Import undone', 'Your ratings are back as they were', null); else banner('Can’t undo the import', 'Some of those ratings changed since', null); } : null);
     } catch (err) {
       banner('Couldn’t import that file', 'It needs to be a TV Ratings export or Free My TV’s ratings (.json)', null);
     }
@@ -2726,7 +2739,8 @@ const app = (() => {
   if (location.hash) fromHash(); else if (state.show != null) openShow(state.show, { keepScroll: true });
   addEventListener('hashchange', fromHash);
   // shared with search.js and diary.js (they load after this script and register in App.sections)
-  window.App = Object.assign(window.App || {}, { openShow, render, band, fmt, esc, img, banner, sections: (window.App && window.App.sections) || {} });
+  window.App = Object.assign(window.App || {}, { openShow, render, band, fmt, esc, img, banner, sections: (window.App && window.App.sections) || {},
+    showData: id => full.get(+id) || null, currentShow: () => state.show });
   return { render, openShow };
 })();
 
@@ -2896,6 +2910,12 @@ const glass = (() => {
 <link rel="stylesheet" href="top.css">
 <script src="top.js"></script>
 <script src="sync.js"></script>
+<link rel="stylesheet" href="detail.css">
+<script src="detail.js"></script>
+<script>
+// the "Rate in depth" button says how far along the open show is; redraw it when those ratings change or first load
+if (window.Detail) { Detail.on(function () { if (!Detail.isOpen()) App.render(); }); App.render(); }
+</script>
 <script>
 // The Free My TV pill: where sync is; a tap syncs now, or (signed out on the Mac or iPhone) asks for the To Do app's sign-in
 (function () {

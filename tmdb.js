@@ -322,6 +322,26 @@
       return JSON.parse(JSON.stringify(r));
     },
 
+    // The show's characters, most episodes first: [{name (the character), actor, photo (profile path or '')}].
+    // Without a key (or when TMDB can't be reached) the built-in shows answer from cast.js; any other show gives an empty list.
+    async cast(id) {
+      const sid = +id;
+      const builtIn = () => { const c = window.TV_CAST && window.TV_CAST[sid]; return Array.isArray(c) ? c.map(x => ({ name: x[0], actor: x[1] || '', photo: x[2] || '' })) : null; };
+      if (!sid) return [];
+      if (!getKey()) return builtIn() || [];
+      return through('cast.' + sid, TTL.show, async () => {
+        const d = await api('/tv/' + sid + '/aggregate_credits');
+        const out = [], seen = new Set();
+        for (const p of d.cast || []) for (const r of p.roles || []) {
+          const name = String(r.character || '').replace(/\s*\(voice\)\s*$/i, '').trim(), k = name.toLowerCase();
+          if (!name || seen.has(k) || /^(self|himself|herself|themselves)\b/i.test(name)) continue;
+          seen.add(k);
+          out.push({ name: name.slice(0, 120), actor: String(p.name || '').slice(0, 120), photo: p.profile_path || '', n: r.episode_count || 0 });
+        }
+        return out.sort((a, b) => b.n - a.n).slice(0, 60).map(x => ({ name: x.name, actor: x.actor, photo: x.photo }));
+      }, builtIn).catch(() => builtIn() || []);
+    },
+
     // Returns a URL, or null when there is no image (callers draw a placeholder tile).
     img(path, kind, size) {
       if (!path || typeof path !== 'string') return null;

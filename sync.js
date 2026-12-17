@@ -190,6 +190,7 @@
     on(fn) { listeners.push(fn); },
     signIn, signOut,
     fromFreeMyTv,
+    rpc,   // detail.js sends its in-depth ratings the same way (signed in, or with the TV's key)
   };
   soon(300);
 })();
