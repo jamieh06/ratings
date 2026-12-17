@@ -258,7 +258,7 @@
   const groupsHtml = (groups, scope, holder, ch) => {
     const refs = scope === 'show' ? showRefs() : charRefs(), sel = ui.ref[scope];
     return groups.map(([title, cats]) =>
-      `<section class="dx-group"><h3 class="dx-gh">${title}</h3>${cats.map(cat => row(scope, cat.key, esc(cat.label), holder.scores[cat.key] ?? null, extra(cat, holder, ch), refChips(cat, refs, sel))).join('')}</section>`).join('');
+      `<section class="dx-group"><h3 class="dx-gh">${title}</h3>${cats.map(cat => row(scope, cat.key, esc(cat.label), holder.scores[cat.key] ?? null, extra(cat, holder, ch), refChips(cat, refs, sel, scope === 'show' ? ownRefs(cat) : []))).join('')}</section>`).join('');
   };
 
   /* ----- a point of reference: what you gave the same category elsewhere (other shows; other characters) ----- */
@@ -278,13 +278,34 @@
     }
     return out.sort((a, b) => (b.here - a.here) || (a.at < b.at ? 1 : -1));
   }
-  function refChips(cat, refs, sel) {
-    if (sel === 'none' || !refs.length) return '';
+  /* on the Show tab: what this show's own characters got for the matching category, so the two stay consistent */
+  const ROLE_KEYS = ['protagonist', 'deuteragonist', 'tritagonist', 'antagonist'];
+  function ownRefs(cat) {
+    const d = doc(), out = [], shared = new Set(CHAR_CATS.map(x => x.key));
+    const add = (ch, v, what) => { if (ch && v != null) out.push({ name: ch.name, v, what }); };
+    const picked = k => d.chars.find(x => x.id === d.picks[k]);
+    if (ROLE_KEYS.includes(cat.key)) { const ch = picked(cat.key); add(ch, ch ? charFormula(ch).v : null, 'formula score'); }
+    else if (cat.key === 'main_performance') { const ch = picked(cat.key); add(ch, ch ? ch.scores.performance : null, 'Performance'); }
+    else if (cat.key === 'overall_performance') d.chars.forEach(ch => add(ch, ch.scores.performance, 'Performance'));
+    else if (shared.has(cat.key)) d.chars.forEach(ch => add(ch, ch.scores[cat.key], ch.notes[cat.key] || cat.label));
+    return out.sort((a, b) => b.v - a.v);
+  }
+  function refChips(cat, refs, sel, own) {
+    if (sel === 'none') return '';
+    own = own || [];
+    const ownMore = own.length > 3 ? own.length - 2 : 0, ownShown = ownMore ? own.slice(0, 2) : own;
+    const ownHtml = ownShown.map(r => { const full = `${r.name}, this show: ${fmt(r.v)} · ${r.what}`;
+      return `<span class="dx-ref dx-ref--own" title="${esc(full)}" aria-label="${esc(full)}"><span class="dx-ref__n" aria-hidden="true">${esc(short(r.name))}</span><span class="score" style="${bs(r.v)}" aria-hidden="true">${fmt(r.v)}</span></span>`; }).join('')
+      + (ownMore ? `<span class="dx-ref dx-ref--own dx-ref--more" title="${esc(own.slice(2).map(r => r.name + ' ' + fmt(r.v)).join(', '))}">+${ownMore}</span>` : '');
+    if (!refs.length) return ownHtml;
+    return ownHtml + otherChips(cat, refs, sel, own.length ? 3 : 5);
+  }
+  function otherChips(cat, refs, sel, cap) {
     const one = sel !== 'all' && refs.some(r => r.key === sel);
     let list = (one ? refs.filter(r => r.key === sel) : refs).filter(r => r.scores[cat.key] != null);
     if (!one) list = list.slice().sort((a, b) => b.scores[cat.key] - a.scores[cat.key]);
-    const more = list.length > 5 ? list.length - 4 : 0;
-    if (more) list = list.slice(0, 4);
+    const more = list.length > cap ? list.length - (cap - 1) : 0;
+    if (more) list = list.slice(0, cap - 1);
     return list.map(r => {
       const v = r.scores[cat.key], said = r.says(cat.key), full = `${r.name}${r.sub ? ' (' + r.sub + ')' : ''}: ${fmt(v)}${said ? ' · ' + said : ''}`;
       return `<span class="dx-ref" title="${esc(full)}" aria-label="${esc(full)}"><span class="dx-ref__n" aria-hidden="true">${esc(short(r.name))}</span><span class="score" style="${bs(v)}" aria-hidden="true">${fmt(v)}</span></span>`;
@@ -301,14 +322,13 @@
   }
 
   /* ----- what your episode and season scores already say (not categories; kept for the formula) ----- */
-  function autoHtml() {
-    const sh = showData(), rows = R.forShow(ui.id);
+  function autoVals(id) {
+    const sh = App.showData ? App.showData(id) : null, rows = R.forShow(id);
     const ep = new Map(), se = new Map();
     for (const r of rows) { if (r.kind === 'episode') ep.set(r.season + ':' + r.episode, r); else if (r.kind === 'season') se.set(r.season, r.tenths); }
     const seasons = ((sh && sh.seasons) || []).filter(s => s.n >= 1);
-    const first = seasons[0] && seasons[0].eps[0] ? { s: seasons[0].n, e: seasons[0].eps[0].e, title: seasons[0].eps[0].title } : null;
-    const lastSe = seasons[seasons.length - 1], lastEp = lastSe && lastSe.eps[lastSe.eps.length - 1];
-    const last = lastEp ? { s: lastSe.n, e: lastEp.e, title: lastEp.title } : null;
+    const epAt = (se_, x) => { if (!se_ || !x) return { v: null, text: 'Not known yet' }; const r = ep.get(se_.n + ':' + x.e); return { v: r ? r.tenths : null, text: `S${se_.n}E${x.e}${x.title ? ' · ' + x.title : ''}` }; };
+    const lastSe = seasons[seasons.length - 1];
     let best = null;
     for (const r of rows) if (r.kind === 'episode' && r.season >= 1 && (!best || r.tenths > best.tenths)) best = r;
     let bestSe = null;
@@ -317,17 +337,77 @@
       const v = own != null ? own : avg;
       if (v != null && (!bestSe || v > bestSe.v || (v === bestSe.v && own != null && !bestSe.own))) bestSe = { n: s.n, v, own: own != null };
     }
-    const epTile = (lab, x) => { const r = x && ep.get(x.s + ':' + x.e); return tile(lab, r ? r.tenths : null, x ? `S${x.s}E${x.e}${x.title ? ' · ' + x.title : ''}` : 'Not known yet'); };
-    const tile = (lab, v, text) => `<div class="dx-auto__item"><span class="score" style="${bs(v)}">${fmt(v)}</span><span class="dx-auto__txt"><span class="dx-auto__lab">${lab}</span><span class="dx-auto__what">${esc(text)}</span></span></div>`;
+    return {
+      first_episode: epAt(seasons[0], seasons[0] && seasons[0].eps[0]),
+      last_episode: epAt(lastSe, lastSe && lastSe.eps[lastSe.eps.length - 1]),
+      best_episode: { v: best ? best.tenths : null, text: best ? `S${best.season}E${best.episode}${best.episode_name ? ' · ' + best.episode_name : ''}` : 'No episode rated yet' },
+      best_season: { v: bestSe ? bestSe.v : null, text: bestSe ? `Season ${bestSe.n} · ${bestSe.own ? 'your season score' : 'average of its rated episodes'}` : 'No season rated yet' },
+    };
+  }
+  function autoHtml() {
+    const a = autoVals(ui.id);
+    const tile = (lab, x) => `<div class="dx-auto__item"><span class="score" style="${bs(x.v)}">${fmt(x.v)}</span><span class="dx-auto__txt"><span class="dx-auto__lab">${lab}</span><span class="dx-auto__what">${esc(x.text)}</span></span></div>`;
     return `<h3 class="dx-gh">From your episode and season scores</h3><div class="dx-auto__grid">`
-      + epTile('First episode', first) + epTile('Last episode', last)
-      + tile('Best episode', best ? best.tenths : null, best ? `S${best.season}E${best.episode}${best.episode_name ? ' · ' + best.episode_name : ''}` : 'No episode rated yet')
-      + tile('Best season', bestSe ? bestSe.v : null, bestSe ? `Season ${bestSe.n} · ${bestSe.own ? 'your season score' : 'average of its rated episodes'}` : 'No season rated yet')
-      + `</div><p class="dx-hint">These four aren't scored here. They come from the scores you already give and will count in the formula.</p>`;
+      + tile('First episode', a.first_episode) + tile('Last episode', a.last_episode) + tile('Best episode', a.best_episode) + tile('Best season', a.best_season)
+      + `</div><p class="dx-hint">These four aren't scored here. They come from the scores you already give and make up ${EP_POINTS} of the formula's 100 points.</p>`;
+  }
+
+  /* ----- the formula: one score for a show, one for a character -----
+     A weighted average of whatever is rated: every variable has points, a full set adds up to 100, an unrated one is
+     skipped and the rest rescaled. No score until half the points (50) are rated.
+     The points come from Jamie's own order of the variables (17 Dec 2026), most important first: the first is worth
+     ten times the last and the points fall by the same amount each place. To change the formula, reorder these lists.
+     Show: the 36 categories plus four numbers read from the episode and season scores (best season, best episode,
+     last episode, first episode). The average of all rated episodes is deliberately NOT in it. Pairs feed neither. */
+  const SHOW_ORDER = ['story', 'best_season', 'protagonist', 'highest_peak', 'development', 'conclusion', 'main_dynamic', 'peaks', 'best_episode', 'depth',
+    'execution', 'complexity', 'consistency', 'best_arc', 'main_theme', 'cinematography', 'payoff', 'plot', 'personal_impact', 'dynamics',
+    'plot_twists', 'deuteragonist', 'antagonist', 'overall_arcs', 'last_episode', 'emotion', 'enjoyment', 'pacing', 'buildup', 'introduction',
+    'first_episode', 'main_performance', 'overall_themes', 'tritagonist', 'world_building', 'side_cast', 'symbolism', 'parallels', 'overall_performance', 'quotes'];
+  const CHAR_ORDER = ['depth', 'complexity', 'highest_peak', 'development', 'main_dynamic', 'conclusion', 'best_arc', 'best_episode', 'peaks', 'overall_arcs',
+    'emotion', 'consistency', 'internal_conflict', 'external_conflict', 'main_theme', 'monologues', 'personal_impact', 'dynamics', 'dialogues', 'story',
+    'self_view', 'introduction', 'overall_themes', 'performance', 'backstory', 'worldview', 'goals', 'symbolism', 'quotes'];
+  const TOP_TO_BOTTOM = 10;
+  function pointsFrom(order) {
+    const n = order.length, raw = order.map((k, i) => TOP_TO_BOTTOM - (TOP_TO_BOTTOM - 1) * i / (n - 1)), sum = raw.reduce((a, b) => a + b, 0), out = {};
+    order.forEach((k, i) => { out[k] = raw[i] * 100 / sum; });
+    return out;
+  }
+  const EP_KEYS = ['best_season', 'best_episode', 'last_episode', 'first_episode'];
+  const SHOW_ALL_W = pointsFrom(SHOW_ORDER), CHAR_W = pointsFrom(CHAR_ORDER);
+  const SHOW_W = {}, EP_W = {};
+  for (const k of SHOW_ORDER) (EP_KEYS.includes(k) ? EP_W : SHOW_W)[k] = SHOW_ALL_W[k];
+  const CAT_SHARE = 1;
+  const EP_POINTS = Math.round(EP_KEYS.reduce((a, k) => a + EP_W[k], 0));
+  const NEED = 50;
+  function weigh(items) {   // [[tenths | null, points]] -> { v: tenths | null, cover: points rated, of 100 }
+    let sum = 0, cover = 0;
+    for (const [v, w] of items) if (v != null) { sum += v * w; cover += w; }
+    return { v: cover >= NEED ? Math.round(sum / cover) : null, cover: Math.round(cover * 10) / 10 };
+  }
+  function showFormula(id) {
+    const d = get(id), a = autoVals(id);
+    const cats = SHOW_CATS.map(x => [d.scores[x.key] ?? null, SHOW_W[x.key] * CAT_SHARE]), eps = Object.keys(EP_W).map(k => [a[k].v, EP_W[k]]);
+    return Object.assign(weigh(cats.concat(eps)), { cats: cats.filter(x => x[0] != null).length, eps: eps.filter(x => x[0] != null).length });
+  }
+  const charFormula = ch => Object.assign(weigh(CHAR_CATS.map(x => [ch.scores[x.key] ?? null, CHAR_W[x.key]])), { cats: rated(ch.scores, CHAR_CATS).length });
+  const pts = n => String(Math.round(n * 10) / 10);
+  function formulaHtml() {
+    const f = showFormula(ui.id), b = f.v == null ? null : App.band(f.v);
+    return `<span class="score score--own dx-formula__num" style="${bs(f.v)}">${fmt(f.v)}</span><span class="dx-formula__txt">`
+      + `<span class="dx-formula__lab">Formula score${b ? ' · ' + b.name : ''}</span>`
+      + `<span class="dx-formula__what">${f.v == null ? `Needs ${NEED} of 100 points rated; ${pts(f.cover)} so far` : `From ${pts(f.cover)} of 100 points`} · ${f.cats} of ${SHOW_CATS.length} categories, ${f.eps} of 4 episode numbers</span></span>`;
+  }
+  function whoScoreHtml(ch) {
+    const f = charFormula(ch);
+    return `<span class="score score--own dx-formula__num" style="${bs(f.v)}">${fmt(f.v)}</span><span class="dx-formula__what">${f.v == null ? `Needs ${NEED} of 100 points; ${pts(f.cover)} so far` : `Formula · ${pts(f.cover)} of 100 points`}</span>`;
+  }
+  function refreshFormula() {
+    const el = $('.dx-formula', body); if (el) el.innerHTML = formulaHtml();
+    const ch = ui.char && charOf(ui.char), w = ch && $('.dx-who__score', body); if (w) w.innerHTML = whoScoreHtml(ch);
   }
 
   /* ----- the three tabs ----- */
-  function showTab() { return `<section class="dx-auto">${autoHtml()}</section>` + refPicker('show') + groupsHtml(SHOW_GROUPS, 'show', doc()); }
+  function showTab() { return `<section class="dx-formula" aria-live="polite">${formulaHtml()}</section><section class="dx-auto">${autoHtml()}</section>` + refPicker('show') + groupsHtml(SHOW_GROUPS, 'show', doc()); }
   function charsTab() {
     const d = doc();
     if (ui.char && !charOf(ui.char)) ui.char = null;
@@ -335,7 +415,7 @@
     const have = new Set(d.chars.map(x => x.name.toLowerCase()));
     const sugg = ui.cast.filter(x => !have.has(x.name.toLowerCase())).slice(0, 16);
     const chips = d.chars.map(ch => {
-      const r = rated(ch.scores, CHAR_CATS), a = mean(r);
+      const r = rated(ch.scores, CHAR_CATS), a = charFormula(ch).v;
       return `<button class="dx-chip" type="button" role="tab" aria-selected="${ch.id === ui.char}" data-char="${ch.id}">${avatar(ch)}<span class="dx-chip__t"><span class="dx-chip__n">${esc(ch.name)}</span><span class="dx-chip__m">${r.length} of ${CHAR_CATS.length}</span></span><span class="score" style="${bs(a)}">${fmt(a)}</span></button>`;
     }).join('');
     let html = `<section class="dx-people"><div class="dx-chips" role="tablist" aria-label="Characters">${chips}</div>`
@@ -345,7 +425,7 @@
       + `</section>`;
     const ch = ui.char && charOf(ui.char);
     if (!ch) return html + `<p class="dx-empty">Add the characters you want to rate. They are also who you pick from for Protagonist, Deuteragonist, Tritagonist, Antagonist and Main performance.</p>`;
-    html += `<section class="dx-who" data-who="${ch.id}"><div class="dx-who__head">${avatar(ch)}<div class="dx-who__t"><h3 class="dx-who__n">${esc(ch.name)}</h3><p class="dx-who__a">${ch.actor ? 'Played by ' + esc(ch.actor) : ''}</p></div>`
+    html += `<section class="dx-who" data-who="${ch.id}"><div class="dx-who__head">${avatar(ch)}<div class="dx-who__t"><h3 class="dx-who__n">${esc(ch.name)}</h3><p class="dx-who__a">${ch.actor ? 'Played by ' + esc(ch.actor) : ''}</p></div><div class="dx-who__score" aria-live="polite">${whoScoreHtml(ch)}</div>`
       + `<button class="dx-remove" type="button" data-dx="remove-char">Remove</button></div>${refPicker('char')}${groupsHtml(CHAR_GROUPS, 'char', ch, ch)}</section>`;
     return html;
   }
@@ -362,7 +442,7 @@
   function summary() {
     const d = doc();
     titleEl.textContent = showName();
-    if (ui.tab === 'show') { const r = rated(d.scores, SHOW_CATS); subEl.textContent = `${r.length} of ${SHOW_CATS.length} rated${r.length ? ' · plain average ' + fmt(mean(r)) : ''}`; }
+    if (ui.tab === 'show') { const r = rated(d.scores, SHOW_CATS); const f = showFormula(ui.id); subEl.textContent = `${r.length} of ${SHOW_CATS.length} rated${f.v != null ? ' · formula ' + fmt(f.v) : ''}`; }
     else if (ui.tab === 'chars') subEl.textContent = `${d.chars.length} character${d.chars.length === 1 ? '' : 's'}`;
     else { const n = Object.keys(d.pairs).length; subEl.textContent = `${n} pair${n === 1 ? '' : 's'}`; }
   }
@@ -388,7 +468,7 @@
   function refreshChip() {
     const ch = ui.char && charOf(ui.char), chip = ch && body.querySelector(`.dx-chip[data-char="${ch.id}"]`);
     if (!chip) return;
-    const r = rated(ch.scores, CHAR_CATS), a = mean(r), sc = $('.score', chip);
+    const r = rated(ch.scores, CHAR_CATS), a = charFormula(ch).v, sc = $('.score', chip);
     $('.dx-chip__m', chip).textContent = `${r.length} of ${CHAR_CATS.length}`;
     sc.textContent = fmt(a); sc.setAttribute('style', bs(a));
   }
@@ -403,7 +483,7 @@
       else if (scope === 'pair') { if (key in d.pairs) d.pairs[key] = v; }
       else { const ch = d.chars.find(x => x.id === cid); if (ch) { if (v == null) delete ch.scores[key]; else ch.scores[key] = v; } }
     });
-    refreshRow(el, v); summary(); if (scope === 'char') refreshChip();
+    refreshRow(el, v); summary(); refreshFormula(); if (scope === 'char') refreshChip();
     if (!ok) App.banner('Not saved', "This browser wouldn't store that score. It will be gone when you close the app.", null);
   }
   function addChar(raw, quiet) {
@@ -554,7 +634,7 @@
   }
 
   listeners.push(ev => { if (ui.open && ev.type !== 'set') draw(true); });                      // another tab, an import, a sync
-  R.on('change', () => { if (ui.open && ui.tab === 'show') { const a = $('.dx-auto', body); if (a) a.innerHTML = autoHtml(); } });
+  R.on('change', () => { if (ui.open && ui.tab === 'show') { const a = $('.dx-auto', body); if (a) a.innerHTML = autoHtml(); refreshFormula(); summary(); } });
   document.addEventListener('click', e => {
     const b = e.target.closest?.('[data-detail]');
     if (b && App.currentShow) { const id = App.currentShow(); if (id != null) open(id, b.dataset.detail || null); return; }
@@ -578,7 +658,9 @@
   window.Detail = {
     open, close, isOpen: () => ui.open,
     get: id => JSON.parse(JSON.stringify(get(id))),
-    summary(id) { const d = get(id), r = rated(d.scores, SHOW_CATS); return { rated: r.length, total: SHOW_CATS.length, mean: mean(r), chars: d.chars.length, pairs: Object.keys(d.pairs).length }; },
+    summary(id) { const d = get(id), r = rated(d.scores, SHOW_CATS); return { rated: r.length, total: SHOW_CATS.length, mean: mean(r), formula: showFormula(id).v, chars: d.chars.length, pairs: Object.keys(d.pairs).length }; },
+    showFormula, charFormula: (id, cid) => { const ch = get(id).chars.find(x => x.id === cid); return ch ? charFormula(ch) : null; },
+    WEIGHTS: { show: SHOW_W, episodes: EP_W, character: CHAR_W, showOrder: SHOW_ORDER, charOrder: CHAR_ORDER, need: NEED },
     on(fn) { listeners.push(fn); },
     exportRows, importRows, syncNow,
     SHOW_GROUPS, CHAR_GROUPS,

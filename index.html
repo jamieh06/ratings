@@ -2002,7 +2002,7 @@ const app = (() => {
   };
   const epName = x => x.title || `Episode ${x.e}`;
   // detail.js (in-depth ratings) loads later: how far along this show is, said on its button
-  const depthNote = id => { const d = window.Detail && window.Detail.summary(id); return d && (d.rated || d.chars) ? `<span class="rate-btn__n">${d.rated} of ${d.total}</span>` : ''; };
+  const depthNote = id => { const d = window.Detail && window.Detail.summary(id); return d && (d.rated || d.chars) ? `${d.formula != null ? `<span class="score score--own rate-btn__f" style="${bs(d.formula)}">${fmt(d.formula)}</span>` : ''}<span class="rate-btn__n">${d.rated} of ${d.total}</span>` : ''; };
 
   /* ---------- library (sidebar): every show you rated anything in, plus the sample shows ---------- */
   // shows you've rated something in, and the sample shows you're on now (status 'watching': there before their first rating); the rest stay searchable
